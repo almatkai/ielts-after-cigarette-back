@@ -15,10 +15,12 @@ func TestProductionDeployRollsOutMonitoring(t *testing.T) {
 	for _, tc := range []struct {
 		name, failService string
 		operational       bool
+		hostProfile       bool
 	}{
 		{name: "base stack"},
 		{name: "operational stack", operational: true},
 		{name: "monitoring failure stops deploy", operational: true, failService: "alertbridge"},
+		{name: "host profile without monitoring", operational: true, hostProfile: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, source, _, _ := runtime.Caller(0)
@@ -43,11 +45,17 @@ func TestProductionDeployRollsOutMonitoring(t *testing.T) {
 					write(name, "", 0600)
 				}
 			}
+			if tc.hostProfile {
+				write("docker-compose.host.yml", "", 0600)
+			}
 			write("bin/docker", `#!/bin/sh
 printf '%s\n' "$*" >> "$DEPLOY_TEST_LOG"
 case "$*" in
   *"up -d --no-deps --build --force-recreate prometheus alertbridge"*)
     if [ "$DEPLOY_TEST_FAIL" = alertbridge ]; then exit 1; fi;;
+  *"config --services"*)
+    printf '%s\n' postgres backend worker
+    case "$*" in *docker-compose.host.yml*) ;; *) printf '%s\n' prometheus alertbridge;; esac;;
   *"ps -q worker"*) printf '%s\n' worker-fixture;;
   *"inspect -f"*) printf '%s\n' true;;
 esac
@@ -64,8 +72,11 @@ esac
 				t.Fatal(err)
 			}
 			rolledOut := strings.Contains(string(log), "up -d --no-deps --build --force-recreate prometheus alertbridge")
-			if rolledOut != tc.operational {
-				t.Fatalf("monitoring rollout=%v, operational=%v\n%s", rolledOut, tc.operational, log)
+			if rolledOut != (tc.operational && !tc.hostProfile) {
+				t.Fatalf("monitoring rollout=%v, operational=%v, host=%v\n%s", rolledOut, tc.operational, tc.hostProfile, log)
+			}
+			if usesHost := strings.Contains(string(log), "-f docker-compose.host.yml"); usesHost != tc.hostProfile {
+				t.Fatalf("host profile used=%v, want %v\n%s", usesHost, tc.hostProfile, log)
 			}
 		})
 	}
