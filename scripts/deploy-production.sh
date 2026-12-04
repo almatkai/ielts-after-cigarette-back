@@ -40,6 +40,11 @@ if [[ $full_operational == true ]]; then
 	for file in "${overlay[@]}"; do
 		compose+=(-f "$file")
 	done
+	# Host-local profile (resource limits, loopback ports, services this host
+	# cannot fit). CI never uploads it, so it survives every deploy.
+	if [[ -f docker-compose.host.yml ]]; then
+		compose+=(-f docker-compose.host.yml)
+	fi
 	compose+=("${profiles[@]}")
 fi
 
@@ -85,7 +90,12 @@ for _ in $(seq 1 30); do
 			# Alertbridge is built from the uploaded source. Prometheus reads
 			# its bind-mounted rules at startup; recreate both so this release's
 			# notification code and alert rules become active together.
-			"${compose[@]}" up -d --no-deps --build --force-recreate prometheus alertbridge
+			# Naming a service starts it even when a host profile disabled it,
+			# so roll out only what the active configuration contains.
+			active_services=$("${compose[@]}" config --services)
+			if grep -qx prometheus <<<"$active_services" && grep -qx alertbridge <<<"$active_services"; then
+				"${compose[@]}" up -d --no-deps --build --force-recreate prometheus alertbridge
+			fi
 		fi
         monitoring="$HOME/drone-league/monitoring"
         if [[ -f "$monitoring/require-ielts-integration" ]]; then

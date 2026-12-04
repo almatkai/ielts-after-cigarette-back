@@ -7,7 +7,9 @@ for file in production.env operations.env docker-compose.production.yml docker-c
   [[ -f "$file" ]] || { echo "Missing operational deployment file: $file" >&2; exit 1; }
 done
 chmod 600 production.env operations.env
+host=()
+[[ ! -f docker-compose.host.yml ]] || host=(-f docker-compose.host.yml)
 exec docker compose --env-file production.env --env-file operations.env \
   -f docker-compose.production.yml -f docker-compose.observability.yml \
-  -f docker-compose.pgstats.yml -f docker-compose.server.yml \
+  -f docker-compose.pgstats.yml -f docker-compose.server.yml "${host[@]}" \
   --profile workers --profile backups --profile monitoring "$@"
